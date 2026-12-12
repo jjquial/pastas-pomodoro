@@ -25,3 +25,5 @@ Cada push a `main` se publica en Firebase Hosting con GitHub Actions (necesita e
 ## Importar historial
 
 Abrir la app con `?importar` al final de la dirección y elegir el JSON exportado.
+
+App publicada: https://pastas-pomodoro.web.app
