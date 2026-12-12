@@ -11,11 +11,14 @@ import {
 
 // No es secreto: identifica el proyecto. La seguridad está en firestore.rules.
 const HOSTED = /\.(web\.app|firebaseapp\.com)$/.test(location.hostname);
+const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+  window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const firebaseConfig = {
   apiKey: 'AIzaSyClCCZZFVF8XX4Cu3INGRTvLz4ikLVzqcI',
-  // En producción el login corre en el mismo dominio de la app: Safari bloquea
-  // el inicio de sesión cuando ocurre en otro dominio.
-  authDomain: HOSTED ? location.hostname : 'pastas-pomodoro.firebaseapp.com',
+  // En celular el login corre en el mismo dominio de la app (Safari bloquea el
+  // inicio de sesión por redirección cuando ocurre en otro dominio). En PC se usa
+  // ventana emergente, que funciona con el dominio de Firebase.
+  authDomain: HOSTED && MOBILE ? location.hostname : 'pastas-pomodoro.firebaseapp.com',
   projectId: 'pastas-pomodoro',
   storageBucket: 'pastas-pomodoro.firebasestorage.app',
   messagingSenderId: '625855905465',
