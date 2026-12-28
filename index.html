@@ -129,7 +129,10 @@
     <section class="card">
       <div class="section-head">
         <h2 data-i18n="tasks"></h2>
-        <span class="eyebrow" id="taskCountLabel"></span>
+        <div class="head-actions">
+          <span class="eyebrow" id="taskCountLabel"></span>
+          <button type="button" class="btn btn-ghost btn-mini" id="openArchive"></button>
+        </div>
       </div>
       <form class="add-task" id="addTaskForm">
         <input type="text" id="newTaskName" data-i18n-placeholder="tasks.placeholder" maxlength="80" autocomplete="off">
@@ -151,8 +154,14 @@
           <button type="button" role="tab" data-range="7" aria-selected="true" data-i18n="range.7"></button>
           <button type="button" role="tab" data-range="30" aria-selected="false" data-i18n="range.30"></button>
           <button type="button" role="tab" data-range="365" aria-selected="false" data-i18n="range.365"></button>
+          <button type="button" role="tab" data-range="custom" aria-selected="false" data-i18n="range.custom"></button>
         </div>
       </div>
+      <div class="custom-range" id="customRange" hidden>
+        <label><span data-i18n="range.from"></span> <input type="date" id="rangeFrom"></label>
+        <label><span data-i18n="range.to"></span> <input type="date" id="rangeTo"></label>
+      </div>
+      <div class="section-filter" id="sectionFilter" data-i18n-label="filter.label" role="group" hidden></div>
       <div class="stat-tiles">
         <div class="tile"><div class="eyebrow" data-i18n="periodTotal"></div><div class="val" id="statTotal">0h 0m</div></div>
         <div class="tile"><div class="eyebrow" data-i18n="pomodoros"></div><div class="val" id="statCount">0</div></div>
@@ -200,6 +209,21 @@
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="closeSettings" type="button" data-i18n="close"></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-veil" id="archiveModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="archiveTitle">
+    <h2 id="archiveTitle" data-i18n="archived"></h2>
+    <p class="hint" data-i18n="archive.hint"></p>
+    <p class="empty-note" id="archiveEmpty" data-i18n="archive.empty"></p>
+    <div class="eyebrow arch-title" id="archivedSectionsTitle" data-i18n="sections"></div>
+    <div id="archivedSections"></div>
+    <div class="eyebrow arch-title" id="archivedTasksTitle" data-i18n="tasks"></div>
+    <div id="archivedTasks"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="closeArchive" type="button" data-i18n="close"></button>
     </div>
   </div>
 </div>
