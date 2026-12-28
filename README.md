@@ -2,6 +2,8 @@
 
 Temporizador pomodoro con tareas, secciones, estadísticas y racha. Español e inglés. Login con Google. Datos por usuario en Firebase Firestore.
 
+Tareas y secciones se pueden archivar (salen de las listas y siguen en las gráficas). Las gráficas admiten un rango de fechas propio y filtro por sección.
+
 ## Desarrollo
 
 ```

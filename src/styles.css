@@ -237,11 +237,29 @@ footer{ text-align:center; color:var(--ink-soft); font-size:.8rem; padding:20px 
 .lang-switch button{ border:1px solid var(--line); background:transparent; color:var(--ink-soft); border-radius:8px; padding:5px 10px; font-weight:700; font-size:.78rem; cursor:pointer; }
 .lang-switch button[aria-pressed="true"]{ background:var(--tomato); border-color:var(--tomato); color:#fff8f4; }
 
+/* ---- archivo y filtros ---- */
+.head-actions{ display:flex; align-items:center; gap:12px; }
+.btn-mini{ padding:6px 12px; font-size:.8rem; border-radius:9px; flex:none; }
+.arch-title{ margin:16px 0 6px; }
+.arch-row{ display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+.arch-info{ flex:1; min-width:0; display:flex; flex-direction:column; }
+.arch-info strong{ font-size:.92rem; overflow-wrap:anywhere; }
+.arch-info span{ font-size:.78rem; color:var(--ink-soft); }
+.range-toggle{ flex-wrap:wrap; }
+.custom-range{ display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px; font-size:.85rem; font-weight:700; color:var(--ink-soft); }
+.custom-range input{ border:1px solid var(--line); border-radius:9px; padding:7px 9px; background:var(--cream); color:var(--ink); font-family:inherit; margin-left:6px; }
+.section-filter{ display:flex; flex-wrap:wrap; gap:8px; }
+.filter-chip{ display:inline-flex; align-items:center; gap:7px; border:1px solid var(--line); background:var(--cream); color:var(--ink-soft); border-radius:999px; padding:6px 12px; font-family:inherit; font-weight:700; font-size:.8rem; cursor:pointer; }
+.filter-chip i{ width:9px; height:9px; border-radius:50%; }
+.filter-chip[aria-pressed="true"]{ border-color:var(--tomato); background:var(--tomato-tint); color:var(--ink); }
+.filter-chip:focus-visible{ outline:none; box-shadow:var(--focus-ring); }
+
 [hidden]{ display:none !important; }
 
 @media (max-width:560px){
   header.top{ flex-wrap:wrap; }
   .header-actions{ margin-left:auto; gap:8px; }
+  .section-head{ flex-wrap:wrap; }
   .time-num{ font-size:3.6rem; }
   .stat-tiles{ grid-template-columns:1fr 1fr; }
   .stat-tiles .tile:last-child{ grid-column:1 / -1; }

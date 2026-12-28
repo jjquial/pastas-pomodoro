@@ -33,6 +33,7 @@ export function startApp(user) {
     selectedLabel: LABELS[0].id, selectedSection: '', selectedSectionColor: '', pendingDeleteSection: '',
     activeTaskId: '', currentType: 'focus', remaining: DEFAULT_SETTINGS.focus * 60,
     running: false, phaseEndAt: null, cyclesDone: 0, range: 7, tickHandle: null,
+    customFrom: '', customTo: '', chartSections: null,
     cloudCount: null, pendingCount: 0, storeError: false
   };
 
@@ -115,7 +116,20 @@ export function startApp(user) {
     var free = SECTION_COLORS.find(function(c){ return used.indexOf(c) === -1; });
     return free || SECTION_COLORS[state.sections.length % SECTION_COLORS.length];
   }
-  function taskDoc(tk){ return { name: tk.name, color: tk.color, createdAt: tk.createdAt, sectionId: tk.sectionId || '' }; }
+  function taskDoc(tk){ return { name: tk.name, color: tk.color, createdAt: tk.createdAt, sectionId: tk.sectionId || '', archived: !!tk.archived }; }
+  function sectionDoc(x){ return { name: x.name, color: x.color, createdAt: x.createdAt, archived: !!x.archived }; }
+
+  // ---------- archivo ----------
+  // Lo archivado sale de las listas, pero sus pomodoros siguen en las gráficas.
+  function activeSections(){ return state.sections.filter(function(x){ return !x.archived; }); }
+  function isHidden(tk){ var x = sectionById(tk.sectionId); return !!(tk.archived || (x && x.archived)); }
+  function visibleTasks(){ return state.tasks.filter(function(tk){ return !isHidden(tk); }); }
+  // Con un pomodoro en marcha se conserva la tarea para que ese registro no se pierda.
+  function dropHiddenActive(){
+    if (state.running) return;
+    var tk = state.tasks.find(function(x){ return x.id === state.activeTaskId; });
+    if (tk && isHidden(tk)) state.activeTaskId = '';
+  }
 
   function loadLocal(){
     state.tasks = lsGet('tasks', []);
@@ -157,13 +171,15 @@ export function startApp(user) {
     db.collection('sections').orderBy('createdAt','asc').onSnapshot(function(snap){
       state.sections = snap.docs.map(function(d){ return Object.assign({ id:d.id }, d.data()); });
       lsSet('sections', state.sections);
-      renderSections(); renderTasks(); renderTaskPicker(); renderStats();
+      dropHiddenActive();
+      renderSections(); renderTasks(); renderTaskPicker(); renderStats(); renderTimer();
     }, storeFail);
 
     db.collection('tasks').orderBy('createdAt','asc').onSnapshot(function(snap){
       state.tasks = snap.docs.map(function(d){ return Object.assign({ id:d.id }, d.data()); });
       lsSet('tasks', state.tasks);
-      renderTasks(); renderTaskPicker(); renderTimer();
+      dropHiddenActive();
+      renderTasks(); renderTaskPicker(); renderStats(); renderTimer();
     }, storeFail);
 
     var antiguas = null;
@@ -238,6 +254,7 @@ export function startApp(user) {
       clearRuntime();
       setActiveTab(state.currentType);
       state.running = false;
+      dropHiddenActive();
       state.phaseEndAt = null;
       state.remaining = state.settings[typeKey(state.currentType)] * 60;
     }
@@ -259,7 +276,7 @@ export function startApp(user) {
     state.sections.push(local);
     lsSet('sections', state.sections);
     renderSections(); renderTasks(); renderTaskPicker(); renderStats();
-    try { await db.doc('sections/' + local.id).set({ name: local.name, color: local.color, createdAt: local.createdAt }); }
+    try { await db.doc('sections/' + local.id).set(sectionDoc(local)); }
     catch(e){ storeFail(e); }
   }
 
@@ -285,6 +302,29 @@ export function startApp(user) {
     lsSet('tasks', state.tasks);
     renderTasks(); renderTaskPicker(); renderStats();
     try { await db.doc('tasks/' + taskId).set(taskDoc(tk)); }
+    catch(e){ storeFail(e); }
+  }
+
+  async function setTaskArchived(taskId, archived){
+    var tk = state.tasks.find(function(x){ return x.id === taskId; });
+    if (!tk) return;
+    tk.archived = archived;
+    lsSet('tasks', state.tasks);
+    dropHiddenActive();
+    renderTasks(); renderTaskPicker(); renderTimer();
+    try { await db.doc('tasks/' + taskId).set(taskDoc(tk)); }
+    catch(e){ storeFail(e); }
+  }
+
+  async function setSectionArchived(id, archived){
+    var sec = sectionById(id);
+    if (!sec) return;
+    sec.archived = archived;
+    if (state.pendingDeleteSection === id) state.pendingDeleteSection = '';
+    lsSet('sections', state.sections);
+    dropHiddenActive();
+    renderSections(); renderTasks(); renderTaskPicker(); renderStats(); renderTimer();
+    try { await db.doc('sections/' + id).set(sectionDoc(sec)); }
     catch(e){ storeFail(e); }
   }
 
@@ -374,22 +414,24 @@ export function startApp(user) {
     var current = state.selectedSection;
     sel.innerHTML = '';
     var none = document.createElement('option'); none.value = ''; none.textContent = t('noSection'); sel.appendChild(none);
-    state.sections.forEach(function(x){
+    activeSections().forEach(function(x){
       var o = document.createElement('option');
       o.value = x.id; o.textContent = x.name;
       sel.appendChild(o);
     });
-    sel.value = sectionById(current) ? current : '';
+    var sec = sectionById(current);
+    sel.value = (sec && !sec.archived) ? current : '';
     state.selectedSection = sel.value;
-    sel.hidden = state.sections.length === 0;
+    sel.hidden = activeSections().length === 0;
   }
 
   function renderSections(){
     var wrap = document.getElementById('sectionChips');
-    document.getElementById('sectionCountLabel').textContent = plural('sections.count', state.sections.length);
-    document.getElementById('sectionEmptyNote').hidden = state.sections.length > 0;
+    var activas = activeSections();
+    document.getElementById('sectionCountLabel').textContent = plural('sections.count', activas.length);
+    document.getElementById('sectionEmptyNote').hidden = activas.length > 0;
     wrap.innerHTML = '';
-    state.sections.forEach(function(sec){
+    activas.forEach(function(sec){
       var chip = document.createElement('span');
       chip.className = 'sec-chip';
       var dot = document.createElement('span');
@@ -411,7 +453,12 @@ export function startApp(user) {
           if (state.pendingDeleteSection === sec.id) { state.pendingDeleteSection = ''; renderSections(); }
         }, 4000);
       });
-      chip.appendChild(dot); chip.appendChild(nm); chip.appendChild(del);
+      var arch = document.createElement('button');
+      arch.type = 'button';
+      arch.textContent = t('archive');
+      arch.title = t('sections.archiveHint');
+      arch.addEventListener('click', function(){ setSectionArchived(sec.id, true); });
+      chip.appendChild(dot); chip.appendChild(nm); chip.appendChild(arch); chip.appendChild(del);
       wrap.appendChild(chip);
     });
     renderSectionColorPicker();
@@ -440,12 +487,12 @@ export function startApp(user) {
 
     row.appendChild(sw); row.appendChild(name); row.appendChild(count);
 
-    if (state.sections.length > 0) {
+    if (activeSections().length > 0) {
       var pick = document.createElement('select');
       pick.className = 'sec-pick';
       pick.setAttribute('aria-label', t('sections.of', { name: tk.name }));
       var none = document.createElement('option'); none.value = ''; none.textContent = t('noSection'); pick.appendChild(none);
-      state.sections.forEach(function(x){
+      activeSections().forEach(function(x){
         var o = document.createElement('option');
         o.value = x.id; o.textContent = x.name;
         pick.appendChild(o);
@@ -455,6 +502,15 @@ export function startApp(user) {
       pick.addEventListener('change', function(){ setTaskSection(tk.id, pick.value); });
       row.appendChild(pick);
     }
+
+    var arch = document.createElement('button');
+    arch.className = 'del';
+    arch.type = 'button';
+    arch.title = t('tasks.archive');
+    arch.setAttribute('aria-label', t('tasks.archive'));
+    arch.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></svg>';
+    arch.addEventListener('click', function(ev){ ev.stopPropagation(); setTaskArchived(tk.id, true); });
+    row.appendChild(arch);
 
     var del = document.createElement('button');
     del.className = 'del';
@@ -478,20 +534,23 @@ export function startApp(user) {
   function renderTasks(){
     var list = document.getElementById('taskList');
     var empty = document.getElementById('taskEmptyNote');
-    document.getElementById('taskCountLabel').textContent = plural('tasks.count', state.tasks.length);
+    var visibles = visibleTasks();
+    document.getElementById('taskCountLabel').textContent = plural('tasks.count', visibles.length);
     list.innerHTML = '';
+    renderArchive();
 
-    var groups = state.sections.map(function(x){ return { id:x.id, name:x.name, color:x.color, tasks:[] }; });
+    var groups = activeSections().map(function(x){ return { id:x.id, name:x.name, color:x.color, tasks:[] }; });
     var byId = {};
     groups.forEach(function(g){ byId[g.id] = g; });
     var none = { id:'', name:t('noSection'), color:NONE_COLOR, tasks:[] };
-    state.tasks.forEach(function(tk){ (byId[tk.sectionId] || none).tasks.push(tk); });
+    visibles.forEach(function(tk){ (byId[tk.sectionId] || none).tasks.push(tk); });
     if (none.tasks.length > 0) groups.push(none);
 
-    empty.hidden = state.tasks.length > 0;
+    empty.hidden = visibles.length > 0;
+    empty.textContent = t(state.tasks.length > 0 ? 'tasks.allArchived' : 'tasks.empty');
     if (groups.length === 0) return;
 
-    var showHead = state.sections.length > 0;
+    var showHead = activeSections().length > 0;
     groups.forEach(function(g){
       var box = document.createElement('div');
       box.className = 'task-group';
@@ -521,17 +580,66 @@ export function startApp(user) {
     });
   }
 
+  // ---------- ventana de archivados ----------
+  function archiveRow(color, title, meta, onRestore){
+    var row = document.createElement('div');
+    row.className = 'arch-row';
+    var dot = document.createElement('span'); dot.className = 'swatch'; dot.style.background = color;
+    var info = document.createElement('div'); info.className = 'arch-info';
+    var nm = document.createElement('strong'); nm.textContent = title;
+    var mt = document.createElement('span'); mt.textContent = meta;
+    info.appendChild(nm); info.appendChild(mt);
+    row.appendChild(dot); row.appendChild(info);
+    if (onRestore) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-ghost btn-mini';
+      b.textContent = t('unarchive');
+      b.addEventListener('click', onRestore);
+      row.appendChild(b);
+    }
+    return row;
+  }
+
+  function renderArchive(){
+    var secs = state.sections.filter(function(x){ return x.archived; });
+    var tasks = state.tasks.filter(isHidden);
+    var total = secs.length + tasks.length;
+    document.getElementById('openArchive').textContent = t('archived') + (total ? ' (' + total + ')' : '');
+    document.getElementById('archiveEmpty').hidden = total > 0;
+    var secBox = document.getElementById('archivedSections');
+    var taskBox = document.getElementById('archivedTasks');
+    secBox.innerHTML = ''; taskBox.innerHTML = '';
+    document.getElementById('archivedSectionsTitle').hidden = secs.length === 0;
+    document.getElementById('archivedTasksTitle').hidden = tasks.length === 0;
+    secs.forEach(function(x){
+      var n = state.tasks.filter(function(tk){ return tk.sectionId === x.id; }).length;
+      secBox.appendChild(archiveRow(tono(x.color), x.name, plural('tasks.count', n) + ' · ' + fmtHM(minutesForSection(x.id)),
+        function(){ setSectionArchived(x.id, false); }));
+    });
+    tasks.forEach(function(tk){
+      var sec = sectionById(tk.sectionId);
+      var n = pomodorosForTask(tk.id);
+      var meta = n + ' ' + (n === 1 ? t('pomodoro1') : t('pomodoroN')) + ' · ' + sectionName(tk.sectionId);
+      var porSeccion = !!(sec && sec.archived);
+      if (porSeccion) meta += ' · ' + t('archive.viaSection');
+      // Si su sección está archivada, primero hay que desarchivar la sección.
+      taskBox.appendChild(archiveRow(labelHex(tk.color), tk.name, meta, porSeccion ? null : function(){ setTaskArchived(tk.id, false); }));
+    });
+  }
+
   function renderTaskPicker(){
     var sel = document.getElementById('taskPicker');
     var current = state.activeTaskId;
     sel.innerHTML = '';
     var none = document.createElement('option'); none.value = ''; none.textContent = t('noTask'); sel.appendChild(none);
     function opt(tk){ var o = document.createElement('option'); o.value = tk.id; o.textContent = tk.name; return o; }
-    if (state.sections.length === 0) {
-      state.tasks.forEach(function(tk){ sel.appendChild(opt(tk)); });
+    var visibles = visibleTasks();
+    var oculta = state.tasks.find(function(tk){ return tk.id === current && isHidden(tk); });
+    if (activeSections().length === 0) {
+      visibles.forEach(function(tk){ sel.appendChild(opt(tk)); });
     } else {
-      state.sections.concat([{ id:'', name:t('noSection') }]).forEach(function(x){
-        var ts = state.tasks.filter(function(tk){ return (sectionById(tk.sectionId) ? tk.sectionId : '') === x.id; });
+      activeSections().concat([{ id:'', name:t('noSection') }]).forEach(function(x){
+        var ts = visibles.filter(function(tk){ return (sectionById(tk.sectionId) ? tk.sectionId : '') === x.id; });
         if (!ts.length) return;
         var og = document.createElement('optgroup');
         og.label = x.name;
@@ -539,6 +647,7 @@ export function startApp(user) {
         sel.appendChild(og);
       });
     }
+    if (oculta) sel.appendChild(opt(oculta));
     sel.value = current;
     var task = state.tasks.find(function(tk){ return tk.id === current; });
     document.getElementById('taskSwatch').style.background = task ? labelHex(task.color) : 'var(--ink-soft)';
@@ -556,6 +665,9 @@ export function startApp(user) {
     state.phaseEndAt = null;
     state.remaining = state.settings[typeKey(state.currentType)] * 60;
     clearRuntime();
+    var antes = state.activeTaskId;
+    dropHiddenActive();
+    if (antes !== state.activeTaskId) { renderTaskPicker(); renderTasks(); }
     renderTimer();
   }
 
@@ -738,36 +850,62 @@ export function startApp(user) {
     return h + 'h ' + m + 'm';
   }
 
-  function rangeStart(range){
-    var td = new Date();
-    return range === 365
-      ? new Date(td.getFullYear(), td.getMonth() - 11, 1)
-      : new Date(td.getFullYear(), td.getMonth(), td.getDate() - (range - 1));
+  var MIN_DATE = '2020-01-01';
+  function parseDay(s){ var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function addDays(d, n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+
+  // Periodo elegido: inicio incluido, fin excluido.
+  function currentRange(){
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var start, last = today, monthly = false;
+    if (state.range === 'custom') {
+      start = parseDay(state.customFrom);
+      last = parseDay(state.customTo);
+      if (start > last) { var tmp = start; start = last; last = tmp; }
+    } else if (state.range === 365) {
+      start = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+      monthly = true;
+    } else {
+      start = addDays(today, -(state.range - 1));
+    }
+    var days = Math.round((addDays(last, 1) - start) / 86400000);
+    // Los periodos largos se agrupan por mes para que las barras se puedan leer.
+    if (days > 92) monthly = true;
+    return { start: start, last: last, end: addDays(last, 1), days: days, monthly: monthly };
   }
 
-  function buildBuckets(range){
+  function inChart(sess){ return !state.chartSections || !!state.chartSections[sectionOfSession(sess)]; }
+
+  // Pomodoros que entran en las gráficas: dentro del periodo y de las secciones elegidas.
+  function chartSessions(r){
+    return state.sessions.filter(function(s){
+      if (s.type !== 'focus') return false;
+      var when = new Date(s.completedAt);
+      return !isNaN(when) && when >= r.start && when < r.end && inChart(s);
+    });
+  }
+
+  function buildBuckets(r, sessions){
     var DOW = t('dow'), MON = t('mon');
     var today = new Date();
     var buckets = [];
-    if (range === 365) {
-      for (var i=11;i>=0;i--){
-        var d = new Date(today.getFullYear(), today.getMonth()-i, 1);
-        buckets.push({ key: monthKey(d), label: MON[d.getMonth()], tip: MON[d.getMonth()] + ' ' + d.getFullYear(), total:0, by:{}, isCurrent: i===0 });
+    if (r.monthly) {
+      var variosAnios = (r.last.getFullYear() - r.start.getFullYear()) * 12 + r.last.getMonth() - r.start.getMonth() > 11;
+      for (var d = new Date(r.start.getFullYear(), r.start.getMonth(), 1); d <= r.last; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+        buckets.push({ key: monthKey(d), label: MON[d.getMonth()] + (variosAnios ? ' ' + String(d.getFullYear()).slice(2) : ''), tip: MON[d.getMonth()] + ' ' + d.getFullYear(), total:0, by:{}, isCurrent: monthKey(d) === monthKey(today) });
       }
     } else {
-      for (var j=range-1;j>=0;j--){
-        var dd = new Date(today.getFullYear(), today.getMonth(), today.getDate()-j);
-        buckets.push({ key: dayKey(dd), label: (range===7 ? DOW[dd.getDay()] : dd.getDate()+''), tip: DOW[dd.getDay()] + ' ' + dd.getDate() + ' ' + MON[dd.getMonth()], total:0, by:{}, isCurrent: j===0 });
+      for (var i = 0; i < r.days; i++) {
+        var dd = addDays(r.start, i);
+        buckets.push({ key: dayKey(dd), label: (r.days <= 7 ? DOW[dd.getDay()] : dd.getDate()+''), tip: DOW[dd.getDay()] + ' ' + dd.getDate() + ' ' + MON[dd.getMonth()], total:0, by:{}, isCurrent: dayKey(dd) === dayKey(today) });
       }
     }
     var map = {};
     buckets.forEach(function(b){ map[b.key] = b; });
-    var start = rangeStart(range);
-    state.sessions.forEach(function(s){
-      if (s.type !== 'focus') return;
+    sessions.forEach(function(s){
       var when = new Date(s.completedAt);
-      if (isNaN(when) || when < start) return;
-      var b = map[range === 365 ? monthKey(when) : dayKey(when)];
+      var b = map[r.monthly ? monthKey(when) : dayKey(when)];
       if (!b) return;
       var sid = sectionOfSession(s);
       b.total += s.minutes;
@@ -777,14 +915,11 @@ export function startApp(user) {
   }
 
   // Reparte cada pomodoro entre las horas del reloj que toca (uno de 08:50 a 09:15 suma a las 08 y a las 09).
-  function buildHourBuckets(range){
+  function buildHourBuckets(sessions){
     var hours = [];
     for (var h=0; h<24; h++) hours.push({ label: pad2(h), tip: pad2(h) + ':00 – ' + pad2((h+1)%24) + ':00', total:0, by:{}, isCurrent:false });
-    var start = rangeStart(range);
-    state.sessions.forEach(function(s){
-      if (s.type !== 'focus') return;
+    sessions.forEach(function(s){
       var end = new Date(s.completedAt);
-      if (isNaN(end) || end < start) return;
       var begin = s.startedAt ? new Date(s.startedAt) : null;
       if (!begin || isNaN(begin)) begin = new Date(end.getTime() - (s.minutes || 0) * 60000);
       var sid = sectionOfSession(s);
@@ -827,15 +962,11 @@ export function startApp(user) {
   }
 
   // Suma del periodo agrupada por día de la semana, de lunes a domingo.
-  function buildWeekdayBuckets(range){
+  function buildWeekdayBuckets(sessions){
     var days = t('weekdays').map(function(w){ return { label:w[0], tip:w[1], total:0, by:{}, isCurrent:false }; });
     days[(new Date().getDay() + 6) % 7].isCurrent = true;
-    var start = rangeStart(range);
-    state.sessions.forEach(function(s){
-      if (s.type !== 'focus') return;
-      var when = new Date(s.completedAt);
-      if (isNaN(when) || when < start) return;
-      var d = days[(when.getDay() + 6) % 7];
+    sessions.forEach(function(s){
+      var d = days[(new Date(s.completedAt).getDay() + 6) % 7];
       var sid = sectionOfSession(s);
       d.total += s.minutes;
       d.by[sid] = (d.by[sid] || 0) + s.minutes;
@@ -869,7 +1000,11 @@ export function startApp(user) {
     var el = document.getElementById('chartLegend');
     if (state.sections.length === 0) { el.hidden = true; el.innerHTML = ''; return; }
     var noneUsed = buckets.some(function(b){ return (b.by[''] || 0) > 0; });
-    var items = state.sections.map(function(x){ return { name:x.name, color:tono(x.color) }; });
+    var items = state.sections.filter(function(x){
+      var conDatos = buckets.some(function(b){ return (b.by[x.id] || 0) > 0; });
+      var elegida = !state.chartSections || !!state.chartSections[x.id];
+      return elegida && (conDatos || !x.archived);
+    }).map(function(x){ return { name:x.name, color:tono(x.color) }; });
     if (noneUsed) items.push({ name:t('noSection'), color:NONE_COLOR });
     el.innerHTML = items.map(function(it){
       return '<span><i style="background:' + it.color + '"></i>' + escapeHtml(it.name) + '</span>';
@@ -924,29 +1059,83 @@ export function startApp(user) {
     el.innerHTML = t('hour.best', { hour: best.tip, time: fmtHM(best.total) });
   }
 
+  // Todas encendidas = null. El primer toque deja solo esa sección; los siguientes suman o quitan.
+  function toggleChartSection(id){
+    if (!state.chartSections) { state.chartSections = {}; state.chartSections[id] = true; }
+    else if (state.chartSections[id]) delete state.chartSections[id];
+    else state.chartSections[id] = true;
+    if (state.chartSections && !Object.keys(state.chartSections).length) state.chartSections = null;
+    renderStats();
+  }
+
+  function renderSectionFilter(){
+    var wrap = document.getElementById('sectionFilter');
+    wrap.innerHTML = '';
+    wrap.hidden = state.sections.length === 0;
+    if (wrap.hidden) { state.chartSections = null; return; }
+    // Olvida las secciones eliminadas.
+    if (state.chartSections) {
+      Object.keys(state.chartSections).forEach(function(id){ if (id && !sectionById(id)) delete state.chartSections[id]; });
+      if (!Object.keys(state.chartSections).length) state.chartSections = null;
+    }
+    function chip(label, color, pressed, onClick){
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'filter-chip';
+      b.setAttribute('aria-pressed', String(pressed));
+      if (color) { var dot = document.createElement('i'); dot.style.background = color; b.appendChild(dot); }
+      b.appendChild(document.createTextNode(label));
+      b.addEventListener('click', onClick);
+      wrap.appendChild(b);
+    }
+    chip(t('filter.all'), '', !state.chartSections, function(){ state.chartSections = null; renderStats(); });
+    state.sections.concat([{ id:'', name:t('noSection'), color:'' }]).forEach(function(x){
+      var nombre = x.name + (x.archived ? ' (' + t('filter.archived') + ')' : '');
+      chip(nombre, x.id ? tono(x.color) : NONE_COLOR, !!(state.chartSections && state.chartSections[x.id]),
+        function(){ toggleChartSection(x.id); });
+    });
+  }
+
   function renderStats(){
     renderStreakBadge();
-    var buckets = buildBuckets(state.range);
+    renderSectionFilter();
+    document.getElementById('customRange').hidden = state.range !== 'custom';
+    var r = currentRange();
+    var sessions = chartSessions(r);
+    var buckets = buildBuckets(r, sessions);
     var totalMinutes = buckets.reduce(function(a,b){ return a+b.total; }, 0);
-    var cutoff = rangeStart(state.range);
-    var count = state.sessions.filter(function(s){
-      if (s.type !== 'focus') return false;
-      var when = new Date(s.completedAt);
-      return when >= cutoff;
-    }).length;
 
     document.getElementById('statTotal').textContent = fmtHM(totalMinutes);
-    document.getElementById('statCount').textContent = count;
-    document.getElementById('statAvg').textContent = fmtHM(totalMinutes / buckets.length);
-    document.getElementById('dayChartTitle').textContent = state.range === 365 ? t('byMonth') : t('byDay');
+    document.getElementById('statCount').textContent = sessions.length;
+    document.getElementById('statAvg').textContent = fmtHM(totalMinutes / r.days);
+    document.getElementById('dayChartTitle').textContent = r.monthly ? t('byMonth') : t('byDay');
     renderLegend(buckets);
     drawStacked(document.getElementById('chartSvg'), buckets);
-    var week = buildWeekdayBuckets(state.range);
+    var week = buildWeekdayBuckets(sessions);
     drawStacked(document.getElementById('weekSvg'), week);
     renderWeekNote(week);
-    var hours = buildHourBuckets(state.range);
+    var hours = buildHourBuckets(sessions);
     drawStacked(document.getElementById('hourSvg'), hours);
     renderPeakNote(hours);
+  }
+
+  function setupCustomRange(){
+    var from = document.getElementById('rangeFrom'), to = document.getElementById('rangeTo');
+    var today = new Date();
+    state.customTo = dayKey(today);
+    state.customFrom = dayKey(addDays(today, -29));
+    from.value = state.customFrom; to.value = state.customTo;
+    from.min = to.min = MIN_DATE;
+    from.max = to.max = state.customTo;
+    function onChange(){
+      // Ignora fechas a medio escribir (por ejemplo, año 0002) o vacías.
+      var hoy = dayKey(new Date());
+      from.max = to.max = hoy;
+      if (from.value >= MIN_DATE && from.value <= hoy) state.customFrom = from.value;
+      if (to.value >= MIN_DATE && to.value <= hoy) state.customTo = to.value;
+      renderStats();
+    }
+    from.addEventListener('change', onChange);
+    to.addEventListener('change', onChange);
   }
 
   // ---------- ajustes ----------
@@ -1032,8 +1221,9 @@ export function startApp(user) {
       var input = document.getElementById('newSectionName');
       var name = input.value.trim();
       if (!name) return;
-      var dup = state.sections.some(function(x){ return x.name.toLowerCase() === name.toLowerCase(); });
-      if (dup) { input.value = ''; return; }
+      var dup = state.sections.find(function(x){ return x.name.toLowerCase() === name.toLowerCase(); });
+      // Crear una sección con el nombre de una archivada la desarchiva.
+      if (dup) { if (dup.archived) setSectionArchived(dup.id, false); input.value = ''; return; }
       addSection(name, state.selectedSectionColor || nextFreeColor());
       state.selectedSectionColor = '';
       input.value = '';
@@ -1044,10 +1234,18 @@ export function startApp(user) {
       btn.addEventListener('click', function(){
         document.querySelectorAll('.range-toggle button').forEach(function(b){ b.setAttribute('aria-selected','false'); });
         btn.setAttribute('aria-selected','true');
-        state.range = parseInt(btn.getAttribute('data-range'),10);
+        var r = btn.getAttribute('data-range');
+        state.range = r === 'custom' ? r : parseInt(r,10);
         renderStats();
       });
     });
+
+    setupCustomRange();
+
+    var archiveModal = document.getElementById('archiveModal');
+    document.getElementById('openArchive').addEventListener('click', function(){ renderArchive(); archiveModal.hidden = false; });
+    document.getElementById('closeArchive').addEventListener('click', function(){ archiveModal.hidden = true; });
+    archiveModal.addEventListener('click', function(e){ if (e.target === archiveModal) archiveModal.hidden = true; });
 
     document.getElementById('themeBtn').addEventListener('click', function(){
       saveSettings({ theme: temaActual() === 'oscuro' ? 'claro' : 'oscuro' });
